@@ -79,11 +79,11 @@
 #define LLDP_MAX_PAYLOAD 128
 
 #define LLDP_NEIGHBOR_PORTS 10
-#define LLDP_CHASSIS_ID_MAX 16
-#define LLDP_PORT_ID_MAX 24
-#define LLDP_SYSNAME_MAX 31
-#define LLDP_SYSDESC_MAX 63
-#define LLDP_PORTDESC_MAX 31
+#define LLDP_CHASSIS_ID_MAX 32
+#define LLDP_PORT_ID_MAX 32
+#define LLDP_SYSNAME_MAX 63
+#define LLDP_SYSDESC_MAX 127
+#define LLDP_PORTDESC_MAX 64
 
 /* One received LLDP neighbour (the latest LLDPDU seen on a port). */
 struct lldp_neighbor {

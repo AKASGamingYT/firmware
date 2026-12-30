@@ -21,7 +21,7 @@ RTLPlayground both transmits LLDP on enabled ports and learns one neighbour per 
 | 7 System Capabilities | `cap_supported`, `cap_enabled` |
 | 8 Management Address | first IPv4 address as `mgmt_ip` |
 
-One neighbour is kept per logical port (`LLDP_NEIGHBOR_PORTS`); the strings are truncated to the limits in `rtl837x_lldp.h` (chassis 16, port ID 24, system name 31, system description 63, port description 31 bytes). Each second `lldp_tick()` ages the entries; TTL expiry and link down clear them, and `lldp off` clears the table immediately.
+One neighbour is kept per logical port (`LLDP_NEIGHBOR_PORTS`); the strings are truncated to the limits in `rtl837x_lldp.h` (chassis 32, port ID 32, system name 63, system description 127, port description 64 bytes). The chassis and port ID limits leave room for a 17-character MAC sent as text (subtype 7, as UniFi APs and gateways do). Each second `lldp_tick()` ages the entries; TTL expiry and link down clear them, and `lldp off` clears the table immediately.
 
 ## API, web UI and console
 

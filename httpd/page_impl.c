@@ -719,8 +719,9 @@ void send_lldp(void)
 		__xdata const struct lldp_neighbor *n = &lldp_neighbors[i];
 		if (!n->valid)
 			continue;
-		/* leave room for this entry and the closing brackets in outbuf */
-		if (slen + 420 > TCP_OUTBUF_SIZE)
+		/* worst-case entry is ~515 bytes with the field limits in rtl837x_lldp.h;
+		 * leave room for it and the closing brackets in outbuf */
+		if (slen + 600 > TCP_OUTBUF_SIZE)
 			break;
 		if (!first)
 			char_to_html(',');

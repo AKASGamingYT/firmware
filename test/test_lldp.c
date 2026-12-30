@@ -307,10 +307,29 @@ static void test_vlan_and_empty_ids(void)
 	CHECK(!lldp_neighbors[3].valid, "lldp_clear_neighbors empties the table");
 }
 
+static void test_text_chassis_mac(void)
+{
+	/* UniFi APs/gateways send the chassis ID as subtype 7 text "xx:xx:xx:xx:xx:xx"
+	 * (17 bytes); it must survive whole rather than being capped to 16. */
+	static const char text_mac[] = "28:70:4e:59:65:f5";
+	reset_lldp();
+	start_frame(3, 0x88cc);
+	put_mandatory(7, (const uint8_t *)text_mac, 17, "eth0", 120);
+	put_tlv(0, NULL, 0);
+	deliver(3);
+	const struct lldp_neighbor *n = &lldp_neighbors[3];
+	CHECK(n->valid && n->chassis_id_subtype == 7, "text-MAC chassis ID is accepted");
+	CHECK(n->chassis_id_len == 17 && memcmp(n->chassis_id, text_mac, 17) == 0,
+	      "a 17-byte text MAC chassis ID is stored whole");
+	out_reset();
+	lldp_show();
+	CHECK(strstr(out_buf, "chassis 28:70:4e:59:65:f5,") != NULL, "lldp show prints the whole text MAC");
+}
+
 static void test_truncation(void)
 {
 	uint8_t big[300];
-	uint8_t ch[1 + 32];
+	uint8_t ch[1 + 60];
 	uint8_t pi[1 + 100];
 
 	reset_lldp();
@@ -319,8 +338,8 @@ static void test_truncation(void)
 		big[i] = (uint8_t)('a' + i % 26);
 	start_frame(3, 0x88cc);
 	ch[0] = 7;
-	memset(ch + 1, 'C', 30);
-	put_tlv(1, ch, 31);
+	memset(ch + 1, 'C', 60);
+	put_tlv(1, ch, 61);
 	pi[0] = 5;
 	memset(pi + 1, 'P', 100);
 	put_tlv(2, pi, 101);
@@ -396,6 +415,7 @@ int main(void)
 	test_full();
 	test_malformed();
 	test_vlan_and_empty_ids();
+	test_text_chassis_mac();
 	test_truncation();
 	test_aging_and_links();
 	test_show();
