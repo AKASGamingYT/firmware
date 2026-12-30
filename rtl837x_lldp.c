@@ -3,16 +3,15 @@
 
 #include "rtl837x_common.h"
 #include "rtl837x_lldp.h"
+#include "rtl837x_trap.h"
 #include "rtl837x_sfr.h"
 #include "rtl837x_regs.h"
-#include "rtl837x_common.h"
 #include "dhcp.h"
 #include "uip.h"
 #include "uip/uip.h"
 #include "machine.h"
 #include "version.h"
 #include "timer.h"
-#include "rtl837x_regs.h"
 #include "rtl837x_port.h"
 #include "phy.h"
 
@@ -30,6 +29,28 @@ __xdata bool lldp_was_enabled;
 __xdata uint16_t lldp_links_last;
 __xdata uint16_t lldp_logical_port_status = 0xffff;
 
+__xdata struct lldp_neighbor lldp_neighbors[LLDP_NEIGHBOR_PORTS];
+static __xdata struct lldp_neighbor lldp_scratch;
+static __xdata uint16_t lldp_pos, lldp_end, lldp_min_end, lldp_val, lldp_tlv_len;
+static __xdata uint8_t lldp_type, lldp_have, lldp_done, lldp_port;
+
+/* Incoming trapped LLDP frame: the 12-byte Ethernet header, the 8-byte RTL
+ * tag, then the EtherType and LLDPDU (no VLAN tag on a trapped frame). */
+struct lldp_in_hdr {
+    uint8_t dst[MAC_ADDR_LEN];
+    uint8_t src[MAC_ADDR_LEN];
+    struct rtl_tag rtl_tag;
+};
+#define LLDP_H ((__xdata struct lldp_in_hdr *)&uip_buf[0])
+
+void lldp_clear_neighbors(void) __banked
+{
+    for (uint8_t i = 0; i < LLDP_NEIGHBOR_PORTS; i++) {
+        lldp_neighbors[i].valid = 0;
+        lldp_neighbors[i].expires = 0;
+    }
+}
+
 void lldp_init(void) __banked
 {
     timer_set(&lldp_timer, SYS_TICK_HZ);
@@ -37,6 +58,7 @@ void lldp_init(void) __banked
     lldp_fast = 0;
     lldp_was_enabled = false;
     lldp_links_last = 0;
+    lldp_clear_neighbors();
 }
 
 static uint16_t lldp_links(void) __reentrant
@@ -47,7 +69,8 @@ static uint16_t lldp_links(void) __reentrant
 
 void lldp_tick(void) __banked
 {
-    uint16_t links;
+    __xdata uint16_t links;
+    uint8_t i;
 
     if (!timer_expired(&lldp_timer))
         return;
@@ -56,10 +79,20 @@ void lldp_tick(void) __banked
 
     if (!lldp_enabled) {
         lldp_was_enabled = false;
+        lldp_clear_neighbors();
         return;
     }
 
     links = lldp_links();
+    for (i = 0; i < LLDP_NEIGHBOR_PORTS; i++) {
+        if (!lldp_neighbors[i].valid)
+            continue;
+        if (!(links & ((uint16_t)1 << i)) || lldp_neighbors[i].expires <= 1)
+            lldp_neighbors[i].valid = 0;
+        else
+            lldp_neighbors[i].expires--;
+    }
+
     if (!lldp_was_enabled || (links & ~lldp_links_last & lldp_logical_port_status))
         lldp_fast = LLDP_FAST_TX_COUNT;
     lldp_links_last = links;
@@ -76,6 +109,184 @@ void lldp_tick(void) __banked
         return;
     lldp_seconds = 0;
     lldp_send();
+}
+
+
+/* Incoming LLDP: a trapped frame is parsed into lldp_neighbors[port]. A
+ * malformed frame leaves the previous entry alone; a TTL of 0 clears it. */
+
+static void lldp_copy_limited(__xdata uint8_t *dst, __xdata uint8_t *dst_len,
+                              uint16_t src, uint16_t n, uint8_t max) __reentrant
+{
+    if (n > (uint16_t)max)
+        n = max;
+    *dst_len = (uint8_t)n;
+    if (n)
+        memcpy(dst, &uip_buf[src], n);
+}
+
+static void lldp_parse(uint8_t port, uint16_t start, uint16_t end) __reentrant
+{
+    lldp_port = port;
+    lldp_pos = start;
+    lldp_end = end;
+    lldp_have = 0;
+    lldp_done = 0;
+    memset((__xdata uint8_t *)&lldp_scratch, 0, (uint8_t)sizeof(lldp_scratch));
+
+    while (lldp_pos + 2 <= lldp_end) {
+        lldp_type = uip_buf[lldp_pos] >> 1;
+        lldp_tlv_len = ((uint16_t)(uip_buf[lldp_pos] & 1) << 8) | uip_buf[lldp_pos + 1];
+        lldp_pos += 2;
+        if (lldp_tlv_len > lldp_end - lldp_pos)
+            return;
+        lldp_val = lldp_pos;
+        lldp_pos += lldp_tlv_len;
+
+        if (lldp_type == 0) {
+            if (lldp_tlv_len != 0)
+                return;
+            lldp_done = 1;
+            break;
+        }
+
+        switch (lldp_type) {
+        case 1:     /* Chassis ID: subtype plus at least one ID byte */
+            if (lldp_tlv_len >= 2) {
+                lldp_scratch.chassis_id_subtype = uip_buf[lldp_val];
+                lldp_copy_limited(lldp_scratch.chassis_id, &lldp_scratch.chassis_id_len,
+                                  lldp_val + 1, lldp_tlv_len - 1, LLDP_CHASSIS_ID_MAX);
+                lldp_have |= 1;
+            }
+            break;
+        case 2:     /* Port ID: subtype plus at least one ID byte */
+            if (lldp_tlv_len >= 2) {
+                lldp_scratch.port_id_subtype = uip_buf[lldp_val];
+                lldp_copy_limited(lldp_scratch.port_id, &lldp_scratch.port_id_len,
+                                  lldp_val + 1, lldp_tlv_len - 1, LLDP_PORT_ID_MAX);
+                lldp_have |= 2;
+            }
+            break;
+        case 3:     /* Time To Live */
+            if (lldp_tlv_len == 2) {
+                lldp_scratch.ttl = ((uint16_t)uip_buf[lldp_val] << 8) | uip_buf[lldp_val + 1];
+                lldp_have |= 4;
+            }
+            break;
+        case 4:     /* Port Description */
+            lldp_copy_limited(lldp_scratch.portdesc, &lldp_scratch.portdesc_len,
+                              lldp_val, lldp_tlv_len, LLDP_PORTDESC_MAX);
+            break;
+        case 5:     /* System Name */
+            lldp_copy_limited(lldp_scratch.sysname, &lldp_scratch.sysname_len,
+                              lldp_val, lldp_tlv_len, LLDP_SYSNAME_MAX);
+            break;
+        case 6:     /* System Description */
+            lldp_copy_limited(lldp_scratch.sysdesc, &lldp_scratch.sysdesc_len,
+                              lldp_val, lldp_tlv_len, LLDP_SYSDESC_MAX);
+            break;
+        case 7:     /* System Capabilities */
+            if (lldp_tlv_len == 4) {
+                lldp_scratch.cap_supported = ((uint16_t)uip_buf[lldp_val] << 8) | uip_buf[lldp_val + 1];
+                lldp_scratch.cap_enabled = ((uint16_t)uip_buf[lldp_val + 2] << 8) | uip_buf[lldp_val + 3];
+            }
+            break;
+        case 8:     /* Management Address: IPv4, subtype 1 */
+            if (lldp_tlv_len >= 6 && uip_buf[lldp_val] >= 4 && uip_buf[lldp_val + 1] == 1) {
+                memcpy(lldp_scratch.mgmt_ip, &uip_buf[lldp_val + 2], 4);
+                lldp_scratch.has_mgmt_ip = 1;
+            }
+            break;
+        default:
+            break;
+        }
+    }
+
+    if (!lldp_done || lldp_have != 7)
+        return;
+    if (lldp_scratch.ttl == 0) {
+        lldp_neighbors[lldp_port].valid = 0;
+        return;
+    }
+    lldp_scratch.expires = lldp_scratch.ttl;
+    lldp_scratch.valid = 1;
+    memcpy((__xdata uint8_t *)&lldp_neighbors[lldp_port], (__xdata uint8_t *)&lldp_scratch,
+           (uint16_t)sizeof(struct lldp_neighbor));
+}
+
+void lldp_in(void) __banked
+{
+    lldp_end = uip_len;
+    uip_len = 0;
+    if (!lldp_enabled || lldp_end < TRAP_RX_HDR_SIZE + 4)
+        return;
+    lldp_pos = TRAP_RX_BODY();
+    lldp_min_end = lldp_pos + 4;    /* EtherType plus the shortest TLV header */
+    if (lldp_end < lldp_min_end || uip_buf[lldp_pos] != 0x88 || uip_buf[lldp_pos + 1] != 0xcc)
+        return;
+    lldp_port = ((uint8_t)HTONS(LLDP_H->rtl_tag.pmask)) & 0x0f;
+    if (!MACHINE_PORT_VALID(lldp_port) || lldp_port >= LLDP_NEIGHBOR_PORTS)
+        return;
+    lldp_parse(lldp_port, lldp_pos + 2, lldp_end);
+}
+
+static void lldp_print_bytes(__xdata const uint8_t *s, uint8_t n) __reentrant
+{
+    while (n--)
+        write_char(*s++);
+}
+
+static void lldp_print_mac(__xdata const uint8_t *s) __reentrant
+{
+    for (uint8_t i = 0; i < MAC_ADDR_LEN; i++) {
+        if (i)
+            write_char(':');
+        print_byte(s[i]);
+    }
+}
+
+static void lldp_print_id(__xdata const uint8_t *s, uint8_t n, uint8_t subtype, uint8_t mac_subtype) __reentrant
+{
+    if (subtype == mac_subtype && n == MAC_ADDR_LEN)
+        lldp_print_mac(s);
+    else
+        lldp_print_bytes(s, n);
+}
+
+void lldp_show(void) __banked
+{
+    uint8_t found = 0;
+
+    for (uint8_t i = MACHINE_MIN_PORT; i <= MACHINE_MAX_PORT; i++) {
+        __xdata const struct lldp_neighbor *n = &lldp_neighbors[i];
+        if (!n->valid)
+            continue;
+        found = 1;
+        print_string("Port ");
+        print_phys_port(i);
+        print_string(": ");
+        if (n->sysname_len)
+            lldp_print_bytes(n->sysname, n->sysname_len);
+        else
+            lldp_print_id(n->chassis_id, n->chassis_id_len, n->chassis_id_subtype, 4);
+        print_string(" (chassis ");
+        lldp_print_id(n->chassis_id, n->chassis_id_len, n->chassis_id_subtype, 4);
+        print_string(", port ");
+        lldp_print_id(n->port_id, n->port_id_len, n->port_id_subtype, 3);
+        print_string(", ttl ");
+        itoa_short(n->expires);
+        if (n->has_mgmt_ip) {
+            print_string(", mgmt ");
+            for (uint8_t j = 0; j < 4; j++) {
+                if (j)
+                    write_char('.');
+                itoa_short(n->mgmt_ip[j]);
+            }
+        }
+        print_string(")\n");
+    }
+    if (!found)
+        print_string("No LLDP neighbours\n");
 }
 
 //Outgoing LLDP packet.

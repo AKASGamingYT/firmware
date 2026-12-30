@@ -148,6 +148,11 @@ var LANG = {
         lldp_title: "Service Status",
         lldp_portname: "Name",
         lldp_enable: "Send Frames",
+        lldp_neighbor: "Neighbor",
+        lldp_chassis: "Chassis ID",
+        lldp_portid: "Port ID",
+        lldp_mgmt: "Management IP",
+        lldp_ttl: "TTL [s]",
         stp_pcs: "Path cost",
         stp_pcs_long: "Long (32 bit)",
         stp_pcs_short: "Short (16 bit)",
@@ -4545,6 +4550,10 @@ function lldpLoad() {
         $("lldp_en").checked = s.on;
         var tb = $("lldp_table").tBodies[0];
         tb.innerHTML = "";
+        var nb = {};
+        (s.neighbors || []).forEach(function(n) {
+            nb[n.port] = n;
+        });
         byPort(s.portStatus).forEach(function(p) {
             var tr = tb.insertRow();
             tr.insertCell().textContent = p.port;
@@ -4564,6 +4573,18 @@ function lldpLoad() {
             ]);
             sw.firstChild.checked = p.permitted;
             tr.insertCell().appendChild(sw);
+            var n = nb[p.port];
+            tr.insertCell().textContent = n ? (n.system_name || n.chassis_id || "-") : "-";
+            tr.insertCell().textContent = n ? n.chassis_id : "-";
+            tr.insertCell().textContent = n ? n.port_id : "-";
+            tr.insertCell().textContent = n && n.mgmt_ip ? n.mgmt_ip : "-";
+            tr.insertCell().textContent = n ? n.expires : "-";
+            if (n) {
+                var d = [];
+                if (n.system_description) d.push(n.system_description);
+                if (n.port_description) d.push(n.port_description);
+                tr.title = d.join(" - ");
+            }
         });
     });
 }

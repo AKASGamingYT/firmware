@@ -2131,9 +2131,12 @@ void cmd_parser(void) __banked
 				if (lldp_enabled)
 					lldp_shutdown(lldp_logical_port_status);
 				lldp_enabled = 0;
+				lldp_clear_neighbors();
 				trap_rma_set(RTL837X_RMA0E_CONF, RTL837X_RMA_ACT_FORWARD);
+			} else if (cmd_compare(1, "show")) {
+				lldp_show();
 			} else {
-				cmd_error("Usage: lldp on|off\n");
+				cmd_error("Usage: lldp on|off|show\n");
 			}
 		}
 		else {

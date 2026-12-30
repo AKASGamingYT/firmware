@@ -260,17 +260,42 @@ Object representing static and LACP lags
 ## lldp
 ```json
 {
-    "on":1,
+    "on":true,
     "portStatus":[
         {"port":1,"name":"","permitted":true},
         ...
+    ],
+    "neighbors":[
+        {
+            "port":7,
+            "chassis_id":"74:83:c2:6b:41:29",
+            "port_id":"Port 46",
+            "system_name":"Catalyst-1",
+            "system_description":"Cisco IOS Software, C3560 Software ...",
+            "port_description":"Fa0/46",
+            "mgmt_ip":"192.168.68.114",
+            "ttl":120,
+            "expires":95,
+            "cap_supported":4,
+            "cap_enabled":4
+        }
     ]
 }
 ```
 | Property | Description
 |----------|------------
-| `on` | Global LLDP on/off, in off the switch will forward LLDPDU's (like a "dumb switch")
-| `PortStatus` | Array of LLDP Port Configurations
+| `on` | Global LLDP on/off; when off the switch forwards LLDPDUs like a "dumb switch" and clears the neighbour table
+| `portStatus` | Array of LLDP port configurations (below)
+| `neighbors` | One entry per port whose latest received LLDPDU is still valid (TTL running, link up)
+| `port` | Physical port number the LLDPDU arrived on
+| `chassis_id` | Neighbour's chassis ID: MAC (`xx:xx:xx:xx:xx:xx`) for subtype 4, otherwise its text (non-printable bytes shown as `.`)
+| `port_id` | Neighbour's port ID: MAC for subtype 3, otherwise its text
+| `system_name`, `system_description`, `port_description` | From TLVs 5, 6 and 4; empty when not sent, truncated to the fields in `rtl837x_lldp.h`
+| `mgmt_ip` | First IPv4 management address (TLV 8), empty when absent
+| `ttl` | Advertised TTL in seconds
+| `expires` | Seconds until the entry is dropped (counted down each second; link down or TTL 0 removes it immediately)
+| `cap_supported`, `cap_enabled` | System capabilities bitmask from TLV 7 (e.g. bit 2 = bridge, bit 3 = WLAN access point)
+| `neighbors` capacity | The response shares `outbuf` (`TCP_OUTBUF_SIZE`); entries are added while they fit and the list stops cleanly before the buffer ends
 
 ### LLDP Port Configurations
 

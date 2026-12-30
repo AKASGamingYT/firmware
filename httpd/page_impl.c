@@ -16,6 +16,7 @@
 #include "machine.h"
 #include "rtl837x_stp.h"
 #include "rtl837x_lacp.h"
+#include "rtl837x_lldp.h"
 #include "page_impl.h"
 #include "syslog.h"
 #include "dhcp.h"
@@ -654,6 +655,38 @@ void send_lag(void)
 	char_to_html('}');
 }
 
+static void lldp_json_bytes(__xdata const uint8_t *s, uint8_t n) __reentrant
+{
+	while (n--)
+		json_char_to_html(*s++);
+}
+
+static void lldp_json_mac(__xdata const uint8_t *s) __reentrant
+{
+	for (uint8_t i = 0; i < MAC_ADDR_LEN; i++) {
+		if (i)
+			char_to_html(':');
+		byte_to_html(s[i]);
+	}
+}
+
+static void lldp_json_id(__xdata const uint8_t *s, uint8_t n, uint8_t subtype, uint8_t mac_subtype) __reentrant
+{
+	if (subtype == mac_subtype && n == MAC_ADDR_LEN)
+		lldp_json_mac(s);
+	else
+		lldp_json_bytes(s, n);
+}
+
+static void lldp_json_ip(__xdata const uint8_t *ip) __reentrant
+{
+	for (uint8_t i = 0; i < 4; i++) {
+		if (i)
+			char_to_html('.');
+		itoa_html(ip[i]);
+	}
+}
+
 void send_lldp(void)
 {
 	dbg_string("send_lldp called\n");
@@ -678,6 +711,44 @@ void send_lldp(void)
 
 		if (i < MACHINE_MAX_PORT)
 			char_to_html(',');
+	}
+	str_code_to_html("]," JSONQUOTE("neighbors") ":[");
+
+	uint8_t first = 1;
+	for (uint8_t i = MACHINE_MIN_PORT; i <= MACHINE_MAX_PORT; i++) {
+		__xdata const struct lldp_neighbor *n = &lldp_neighbors[i];
+		if (!n->valid)
+			continue;
+		/* leave room for this entry and the closing brackets in outbuf */
+		if (slen + 420 > TCP_OUTBUF_SIZE)
+			break;
+		if (!first)
+			char_to_html(',');
+		first = 0;
+		str_code_to_html("{" JSONQUOTE("port") ":");
+		itoa_html(machine.log_to_phys_port[i]);
+		str_code_to_html("," JSONQUOTE("chassis_id") ":\"");
+		lldp_json_id(n->chassis_id, n->chassis_id_len, n->chassis_id_subtype, 4);
+		str_code_to_html("\"," JSONQUOTE("port_id") ":\"");
+		lldp_json_id(n->port_id, n->port_id_len, n->port_id_subtype, 3);
+		str_code_to_html("\"," JSONQUOTE("system_name") ":\"");
+		lldp_json_bytes(n->sysname, n->sysname_len);
+		str_code_to_html("\"," JSONQUOTE("system_description") ":\"");
+		lldp_json_bytes(n->sysdesc, n->sysdesc_len);
+		str_code_to_html("\"," JSONQUOTE("port_description") ":\"");
+		lldp_json_bytes(n->portdesc, n->portdesc_len);
+		str_code_to_html("\"," JSONQUOTE("mgmt_ip") ":\"");
+		if (n->has_mgmt_ip)
+			lldp_json_ip(n->mgmt_ip);
+		str_code_to_html("\"," JSONQUOTE("ttl") ":");
+		itoa16_html(n->ttl);
+		str_code_to_html("," JSONQUOTE("expires") ":");
+		itoa16_html(n->expires);
+		str_code_to_html("," JSONQUOTE("cap_supported") ":");
+		itoa16_html(n->cap_supported);
+		str_code_to_html("," JSONQUOTE("cap_enabled") ":");
+		itoa16_html(n->cap_enabled);
+		char_to_html('}');
 	}
 	char_to_html(']');
 	char_to_html('}');

@@ -78,12 +78,47 @@
 
 #define LLDP_MAX_PAYLOAD 128
 
+#define LLDP_NEIGHBOR_PORTS 10
+#define LLDP_CHASSIS_ID_MAX 16
+#define LLDP_PORT_ID_MAX 24
+#define LLDP_SYSNAME_MAX 31
+#define LLDP_SYSDESC_MAX 63
+#define LLDP_PORTDESC_MAX 31
+
+/* One received LLDP neighbour (the latest LLDPDU seen on a port). */
+struct lldp_neighbor {
+	uint8_t valid;
+	uint8_t chassis_id_subtype;
+	uint8_t chassis_id_len;
+	uint8_t chassis_id[LLDP_CHASSIS_ID_MAX];
+	uint8_t port_id_subtype;
+	uint8_t port_id_len;
+	uint8_t port_id[LLDP_PORT_ID_MAX];
+	uint16_t ttl;
+	uint16_t expires;
+	uint8_t sysname_len;
+	uint8_t sysname[LLDP_SYSNAME_MAX];
+	uint8_t sysdesc_len;
+	uint8_t sysdesc[LLDP_SYSDESC_MAX];
+	uint8_t portdesc_len;
+	uint8_t portdesc[LLDP_PORTDESC_MAX];
+	uint8_t has_mgmt_ip;
+	uint8_t mgmt_ip[4];
+	uint16_t cap_supported;
+	uint16_t cap_enabled;
+};
+
+extern __xdata struct lldp_neighbor lldp_neighbors[LLDP_NEIGHBOR_PORTS];
+
 void lldp_init(void) __banked;
 void lldp_tick(void) __banked;
 void lldp_send(void) __banked;
 void lldp_shutdown(uint16_t ports) __banked;
 void lldp_set_addresses(void) __banked;
 void lldp_set_rtl_wrapper(void) __banked;
+void lldp_in(void) __banked;
+void lldp_show(void) __banked;
+void lldp_clear_neighbors(void) __banked;
 uint8_t lldp_sysname(__xdata uint8_t *p) __banked;
 uint8_t lldp_sysdesc(__xdata uint8_t *p) __banked;
 uint8_t lldp_portdesc(__xdata uint8_t *p, uint8_t port) __banked;

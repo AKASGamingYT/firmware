@@ -21,6 +21,7 @@ only the following features are provided:
 - Mirror configuration
 - Link Aggregation Groups can be set up
 - Detailed information on port packet statistics
+- LLDP transmission and per-port neighbour discovery (see `doc/lldp.md`)
 - Configuration saved to flash via the web-interface
 - Firmware updates via the web
 - Installation as a firmware upgrade from the original web-interface

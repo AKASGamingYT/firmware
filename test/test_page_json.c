@@ -5,6 +5,7 @@
  * the CLI configured, through the same bytes the switch would hold.
  */
 #include <stdint.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -12,6 +13,7 @@
 #include "rtl837x_common.h"
 #include "rtl837x_regs.h"
 #include "rtl837x_port.h"
+#include "rtl837x_lldp.h"
 #include "machine.h"
 #include "page_impl.h"
 #include <test/support.h>
@@ -188,6 +190,8 @@ static void t_l2_page(void)
 
 extern uint8_t flash_image[CONFIG_LEN];
 extern uint32_t flash_bytes_read;
+extern bool lldp_enabled;
+extern uint16_t lldp_logical_port_status;
 
 static void t_config(void)
 {
@@ -242,6 +246,80 @@ static void t_status_counters(void)
 	CHECK(balanced(), "valid JSON");
 }
 
+static void t_lldp(void)
+{
+	printf("[test] /lldp.json lists received LLDP neighbours\n");
+	memset(lldp_neighbors, 0, sizeof(lldp_neighbors));
+	memset(port_names, 0, sizeof(port_names));
+	lldp_enabled = true;
+	lldp_logical_port_status = 0xffff;
+	struct lldp_neighbor *n = &lldp_neighbors[3];	/* physical port 4 */
+	n->valid = 1;
+	n->chassis_id_subtype = 4;
+	n->chassis_id_len = 6;
+	const uint8_t mac[6] = { 0x02, 0, 0, 0, 0, 0x29 };
+	memcpy(n->chassis_id, mac, 6);
+	n->port_id_subtype = 5;
+	n->port_id_len = 7;
+	memcpy(n->port_id, "Port 46", 7);
+	n->sysname_len = 5;
+	memcpy(n->sysname, "Cat\"1", 5);
+	n->sysdesc_len = 7;
+	memcpy(n->sysdesc, "Test sw", 7);
+	n->portdesc_len = 6;
+	memcpy(n->portdesc, "Gi0/46", 6);
+	n->has_mgmt_ip = 1;
+	n->mgmt_ip[0] = 192; n->mgmt_ip[1] = 0; n->mgmt_ip[2] = 2; n->mgmt_ip[3] = 114;
+	n->ttl = 120;
+	n->expires = 118;
+	n->cap_supported = 4;
+	n->cap_enabled = 4;
+	out_reset();
+	send_lldp();
+	CHECK(has("\"neighbors\":["), "neighbours are a separate array");
+	CHECK(has("\"port\":4,\"chassis_id\":\"02:00:00:00:00:29\""), "chassis MAC formatted, physical port number");
+	CHECK(has("\"port_id\":\"Port 46\""), "port id as text");
+	CHECK(has("\"system_name\":\"Cat.1\""), "system name with a quote escaped");
+	CHECK(has("\"system_description\":\"Test sw\""), "system description");
+	CHECK(has("\"port_description\":\"Gi0/46\""), "port description");
+	CHECK(has("\"mgmt_ip\":\"192.0.2.114\""), "management address");
+	CHECK(has("\"ttl\":120,\"expires\":118,\"cap_supported\":4,\"cap_enabled\":4"), "TTL, expiry, capabilities");
+	CHECK(count("\"chassis_id\":") == 1, "only the active port is listed");
+	CHECK(slen < TCP_OUTBUF_SIZE, "fits the buffer");
+	CHECK(balanced(), "valid JSON");
+
+	/* Long names and all ports: the guarded writer must stay inside outbuf. */
+	memset(lldp_neighbors, 0, sizeof(lldp_neighbors));
+	for (int i = 0; i < 9; i++) {
+		struct lldp_neighbor *x = &lldp_neighbors[i];
+		x->valid = 1;
+		x->chassis_id_subtype = 4;
+		x->chassis_id_len = 6;
+		memcpy(x->chassis_id, mac, 6);
+		x->port_id_subtype = 5;
+		x->port_id_len = LLDP_PORT_ID_MAX;
+		memset(x->port_id, 'P', LLDP_PORT_ID_MAX);
+		x->sysname_len = LLDP_SYSNAME_MAX;
+		memset(x->sysname, 'S', LLDP_SYSNAME_MAX);
+		x->sysdesc_len = LLDP_SYSDESC_MAX;
+		memset(x->sysdesc, 'D', LLDP_SYSDESC_MAX);
+		x->portdesc_len = LLDP_PORTDESC_MAX;
+		memset(x->portdesc, 'p', LLDP_PORTDESC_MAX);
+		x->has_mgmt_ip = 1;
+		x->mgmt_ip[0] = 192; x->mgmt_ip[1] = 0; x->mgmt_ip[2] = 2; x->mgmt_ip[3] = (uint8_t)(i + 1);
+		x->ttl = 0xffff; x->expires = 0xffff; x->cap_supported = 0xffff; x->cap_enabled = 0xffff;
+	}
+	for (int i = 0; i < 9; i++) {
+		memset(port_names[i], 'N', PORT_NAME_SIZE - 1);
+		port_names[i][PORT_NAME_SIZE - 1] = 0;
+	}
+	out_reset();
+	send_lldp();
+	CHECK(slen < TCP_OUTBUF_SIZE, "a full table with long names does not overrun outbuf");
+	CHECK(balanced(), "and still closes its JSON cleanly");
+	CHECK(!strstr(body(), "4294967295"), "numbers stay within 16 bits");
+}
+
 int main(void)
 {
 	printf("== httpd/page_impl.c JSON tests ==\n");
@@ -252,6 +330,7 @@ int main(void)
 	t_status_counters();
 	t_status_macs();
 	t_config();
+	t_lldp();
 	printf("\n%d checks, %d failed\n", tests_run, tests_failed);
 	return tests_failed ? 1 : 0;
 }
