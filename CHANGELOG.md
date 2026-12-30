@@ -4,6 +4,12 @@
 
 ## Added
 
+- LLDP
+  - Receive LLDPDUs and keep one neighbour per port: chassis ID, port ID, system name and description, port description,
+    management IPv4 address, capabilities, TTL and remaining lifetime. Link down, TTL expiry, a TTL of 0 and `lldp off`
+    clear it. `/lldp.json` gains a `neighbors` array, the LLDP web tab shows the neighbours and `lldp show` prints them
+    (`doc/lldp.md`).
+
 - Devices
   - Support the POE Plus S604GTP-2SX-SL (PCB marking `Hasivo RTL-4GT-2S+ V1.04`), an
     RTL8372 based 4x2.5G PoE + 2xSFP+ switch. The power LED (SYS LED, pad 28) is
